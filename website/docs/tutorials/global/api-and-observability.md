@@ -52,6 +52,9 @@ Each `global.services.ratelimit.providers` entry needs a supported `type`.
 Use `envoy-ratelimit` with a nonempty `address`, or `local-limiter` with at
 least one rule. Errors for these checks identify the provider index and field.
 
+If a later rate-limit provider denies a request or an error causes a fail-closed
+rejection, the Router refunds the local quota charged during that rate-limit check.
+
 ### API
 
 ```yaml

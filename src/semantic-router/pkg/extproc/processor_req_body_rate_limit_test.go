@@ -9,6 +9,7 @@ import (
 
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	ext_proc "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/cache"
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/config"
@@ -67,6 +68,35 @@ func TestDeferredModelQuotaRefusesCacheHitBeforeRecordingIt(t *testing.T) {
 	if !done || response.GetImmediateResponse().GetStatus().GetCode() != 429 || ctx.VSRCacheHit || ctx.RouterReplayID != "" {
 		t.Fatalf("blocked cache hit was recorded or served: %v, done=%v, cache_hit=%v, replay=%q", response, done, ctx.VSRCacheHit, ctx.RouterReplayID)
 	}
+}
+
+type recoveringAdmissionProvider struct{ calls int }
+
+func (*recoveringAdmissionProvider) Name() string { return "external" }
+
+func (p *recoveringAdmissionProvider) Check(ratelimit.Context) (*ratelimit.Decision, error) {
+	p.calls++
+	return &ratelimit.Decision{Allowed: p.calls > 1, Limit: 10, Remaining: 9}, nil
+}
+
+func (*recoveringAdmissionProvider) Report(ratelimit.Context, ratelimit.TokenUsage) error {
+	return nil
+}
+
+func TestExtProcReadmitsAfterRateLimitProviderRecovery(t *testing.T) {
+	router := twoHarnessRouter(t, "[]", "", "")
+	local := ratelimit.NewLocalLimiter([]ratelimit.Rule{{Name: "one", RequestsPerUnit: 1, Unit: time.Hour}})
+	external := &recoveringAdmissionProvider{}
+	router.RateLimiter = ratelimit.NewRateLimitResolver(local, external)
+	const body = `{"model":"vllm-sr/claude-code","messages":[{"role":"user","content":"hi"}]}`
+
+	first := sendRequest(t, router, "/v1/chat/completions", body, &RequestContext{Headers: map[string]string{}})
+	require.EqualValues(t, 429, first.GetImmediateResponse().GetStatus().GetCode())
+	require.Equal(t, 1, external.calls)
+
+	second := sendRequest(t, router, "/v1/chat/completions", body, &RequestContext{Headers: map[string]string{}})
+	require.NotNil(t, second.GetRequestBody())
+	require.Equal(t, 2, external.calls)
 }
 
 // Retry-After is a whole number of seconds, so a fractional wait rounds up: a

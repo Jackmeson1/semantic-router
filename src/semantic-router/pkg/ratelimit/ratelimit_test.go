@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -161,11 +162,15 @@ type mockProvider struct {
 	name     string
 	decision *Decision
 	err      error
+	onCheck  func()
 	reported []TokenUsage
 }
 
 func (m *mockProvider) Name() string { return m.name }
 func (m *mockProvider) Check(_ Context) (*Decision, error) {
+	if m.onCheck != nil {
+		m.onCheck()
+	}
 	if m.err != nil {
 		return nil, m.err
 	}
@@ -175,6 +180,95 @@ func (m *mockProvider) Check(_ Context) (*Decision, error) {
 func (m *mockProvider) Report(_ Context, usage TokenUsage) error {
 	m.reported = append(m.reported, usage)
 	return nil
+}
+
+func TestRateLimitResolverCheckRefundsLocalCharges(t *testing.T) {
+	providerErr := errors.New("provider unavailable")
+	for _, tc := range []struct {
+		name         string
+		failOpen     bool
+		providerErr  error
+		firstAllowed bool
+		wantErr      error
+	}{
+		{name: "denial"},
+		{name: "fail_closed", providerErr: providerErr, wantErr: providerErr},
+		{name: "fail_open", failOpen: true, providerErr: providerErr, firstAllowed: true},
+		{name: "denial_while_fail_open", failOpen: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{Name: "local", RequestsPerUnit: 1, TokensPerUnit: 1, Unit: time.Hour}})
+			external := &mockProvider{name: "external", decision: &Decision{Allowed: false}, err: tc.providerErr}
+			resolver := NewRateLimitResolver(limiter, external)
+			resolver.SetFailOpen(tc.failOpen)
+			ctx := Context{UserID: "alice", Model: "small", TokenCount: 1}
+
+			decision, err := resolver.Check(ctx)
+			if decision.Allowed != tc.firstAllowed || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("first check = %+v, %v, want allowed=%v, error=%v", decision, err, tc.firstAllowed, tc.wantErr)
+			}
+			if !tc.firstAllowed && decision.Provider != external.Name() {
+				t.Fatalf("first check denied by %q, want %q", decision.Provider, external.Name())
+			}
+
+			external.err = nil
+			external.decision = &Decision{Allowed: true, Limit: 10, Remaining: 9}
+			decision, err = resolver.Check(ctx)
+			if err != nil || decision.Allowed == tc.firstAllowed || decision.Remaining != 0 || decision.Limit != 1 {
+				t.Fatalf("check after provider recovery = %+v, %v, want allowed=%v, remaining=0, limit=1", decision, err, !tc.firstAllowed)
+			}
+
+			decision, err = resolver.Check(ctx)
+			if err != nil || decision.Allowed || decision.Provider != limiter.Name() {
+				t.Fatalf("check after an accepted request = %+v, %v, want local denial", decision, err)
+			}
+		})
+	}
+}
+
+func TestRateLimitResolverCheckRefundRespectsBucketWindows(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		rollWindow bool
+	}{
+		{name: "same_window"},
+		{name: "rolled_window", rollWindow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := NewLocalLimiter([]Rule{{Name: "local", RequestsPerUnit: 2, Unit: time.Hour}})
+			ctx := Context{UserID: "alice", Model: "small"}
+			external := &mockProvider{name: "external", decision: &Decision{Allowed: false}}
+			external.onCheck = func() {
+				key := limiter.bucketKey("local", ctx.UserID, ctx.Model, "rpm")
+				b := limiter.getOrCreateBucket(key, 2, time.Hour)
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if b.count != 1 {
+					t.Fatalf("bucket count before external check = %d, want 1", b.count)
+				}
+				// Charge another request while the first is still in the provider chain.
+				now := time.Now()
+				if tc.rollWindow {
+					now = b.windowEnd.Add(time.Nanosecond)
+				}
+				if allowed, _, _ := b.tryConsume(1, now); !allowed {
+					t.Fatal("another request should be able to consume one slot")
+				}
+			}
+			resolver := NewRateLimitResolver(limiter, external)
+			decision, err := resolver.Check(ctx)
+			if err != nil || decision.Allowed || decision.Provider != external.Name() {
+				t.Fatalf("first check = %+v, %v, want external denial", decision, err)
+			}
+
+			external.onCheck = nil
+			external.decision = &Decision{Allowed: true, Limit: 10, Remaining: 9}
+			decision, err = resolver.Check(ctx)
+			if err != nil || !decision.Allowed || decision.Remaining != 0 || decision.Limit != 2 {
+				t.Fatalf("follow-up check = %+v, %v, want one slot remaining before the check", decision, err)
+			}
+		})
+	}
 }
 
 // ── RateLimitResolver — nil safety ──

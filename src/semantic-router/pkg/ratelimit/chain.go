@@ -55,9 +55,25 @@ func (r *RateLimitResolver) FailOpen() bool {
 //   - If a provider errors: behavior depends on failOpen.
 //
 // The returned Decision aggregates the lowest Remaining/Limit across all
-// providers for response header generation.
+// providers for response header generation. If the chain rejects the request,
+// Check refunds the local quota it charged.
 func (r *RateLimitResolver) Check(ctx Context) (*Decision, error) {
-	return r.checkProviders(ctx, func(provider Provider) (*Decision, error) { return provider.Check(ctx) })
+	var reservation Reservation
+	decision, err := r.checkProviders(ctx, func(provider Provider) (*Decision, error) {
+		limiter, ok := provider.(*LocalLimiter)
+		if !ok {
+			return provider.Check(ctx)
+		}
+		decision, charges := limiter.reserve(ctx, false)
+		if len(charges) > 0 {
+			reservation.local = append(reservation.local, localReservation{limiter, charges})
+		}
+		return decision, nil
+	})
+	if err != nil || !decision.Allowed {
+		reservation.refund()
+	}
+	return decision, err
 }
 
 func (r *RateLimitResolver) checkProviders(ctx Context, check func(Provider) (*Decision, error)) (*Decision, error) {
