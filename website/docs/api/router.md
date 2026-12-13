@@ -36,8 +36,10 @@ returns `200` with `data: []` in the OpenAI response format. Catalog responses
 carry `Cache-Control: no-store`.
 
 `GET /v1/responses/{id}/input_items` includes nonempty stored `instructions` as a
-system-message item before the stored input items. Item IDs, `first_id`, and
-`last_id` remain stable across repeated reads of an unchanged stored response.
+system-message item before the stored input items. For newly stored responses,
+the text for this item comes from the request's top-level `instructions`.
+Item IDs, `first_id`, and `last_id` remain stable across repeated reads of an
+unchanged stored response.
 
 Engine mode serves the native System One paths with recipe routing disabled.
 A listener serves the native API when it lists `systemone` in `apis`

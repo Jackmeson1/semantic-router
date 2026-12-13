@@ -319,7 +319,7 @@ func snapshotResponseObjectRequest(sourceBody []byte, request llmprotocol.Reques
 		if json.Unmarshal(wire.Instructions, &instructions) == nil {
 			return items, instructions, !bytes.Equal(bytes.TrimSpace(wire.Instructions), []byte("null"))
 		}
-		return items, responseObjectInstructionText(request.Instructions), false
+		return items, "", false
 	}
 	return nil, responseObjectInstructionText(request.Instructions), false
 }
