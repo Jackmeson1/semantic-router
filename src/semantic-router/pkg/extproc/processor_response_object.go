@@ -1,6 +1,7 @@
 package extproc
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -132,7 +133,8 @@ func (r *OpenAIRouter) persistResponse(ctx *RequestContext, answer *llmprotocol.
 		Input:             cloneResponseInputItems(state.Input), Output: response.Output,
 		OutputText: response.OutputText, PreviousResponseID: response.PreviousResponseID,
 		ConversationID: response.ConversationID, Usage: response.Usage,
-		Instructions: response.Instructions, Metadata: response.Metadata, Error: response.Error,
+		Instructions: response.Instructions, Metadata: response.Metadata,
+		RequestEcho: bytes.Clone(responseObjectRender(ctx).RequestEcho), Error: response.Error,
 	}
 	if err := r.ResponseAPIFilter.store.StoreResponse(ctx.TraceContext, stored); err != nil {
 		logResponseObjectPersistenceFailure(ctx, err)

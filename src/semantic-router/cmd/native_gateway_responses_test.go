@@ -127,6 +127,14 @@ func TestStandaloneStoredResponseIncompleteDetails(t *testing.T) {
 					t.Fatalf("GET ID %q, want %q", stored.ID, live.ID)
 				}
 				checkStoredHTTPIncompleteDetails(t, stored, tc.status, tc.reason)
+				if stream && tc.finish == "length" {
+					if live.MaxOutputTokens == nil || *live.MaxOutputTokens != 16 {
+						t.Fatalf("streamed POST lost max_output_tokens=16: %s", body)
+					}
+					if stored.MaxOutputTokens == nil || *stored.MaxOutputTokens != 16 {
+						t.Fatalf("GET lost max_output_tokens=16 after streaming: %s", retained)
+					}
+				}
 				if _, _, _, decodeErr := protocolcodec.NewBuiltinEngine().DecodeResponse(llmprotocol.OpenAIResponsesV1, retained); decodeErr != nil {
 					t.Fatalf("GET is not a valid Responses object: %v", decodeErr)
 				}

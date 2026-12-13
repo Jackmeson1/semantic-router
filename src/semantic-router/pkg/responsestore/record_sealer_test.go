@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -66,6 +67,35 @@ func TestRecordSealerRotation(t *testing.T) {
 	}
 	if _, openErr := mustSealer(t, testRecordKey(2), nil).open("k", resealed); openErr != nil {
 		t.Fatalf("a write after rotation is not sealed with the new key: %v", openErr)
+	}
+}
+
+func TestRedisStoreSealsResponseRequestEcho(t *testing.T) {
+	store := &RedisStore{sealer: mustSealer(t, testRecordKey(4), nil)}
+	const key = "sr:response:resp_echo"
+	const echo = `"request_echo":{"parallel_tool_calls":false,"prompt_cache_key":"test-cache-key"}`
+
+	var record responseapi.StoredResponse
+	if err := json.Unmarshal([]byte(`{"id":"resp_echo",`+echo+`}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := store.encode(key, &record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(sealed, sealedRecordMagic) || bytes.Contains(sealed, []byte("test-cache-key")) {
+		t.Fatal("expected an encrypted response record")
+	}
+	var opened responseapi.StoredResponse
+	if openErr := store.decode(key, sealed, &opened); openErr != nil {
+		t.Fatal(openErr)
+	}
+	body, err := json.Marshal(&opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(body, []byte(echo)) {
+		t.Fatalf("opened record lost request echo: %s", body)
 	}
 }
 

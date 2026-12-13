@@ -52,6 +52,26 @@ func TestGetResponseRetainsCanonicalContentFields(t *testing.T) {
 	}
 }
 
+func TestGetResponseDefaultsForLegacyRecord(t *testing.T) {
+	store, err := responsestore.NewMemoryStore(responsestore.StoreConfig{Enabled: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	var record responseapi.StoredResponse
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"resp_legacy","model":"m","created_at":1,"status":"completed",
+		"output":[],"instructions":"Be brief.","metadata":{"session":"legacy"}}`), &record))
+	ctx := &RequestContext{TraceContext: t.Context(), Headers: map[string]string{"x-authz-user-id": "authenticated-user"}}
+	record.Origin = responseapi.ResponseOrigin{Model: "private-route", Owner: responseOwner(ctx)}
+	require.NoError(t, store.StoreResponse(t.Context(), &record))
+	router := &OpenAIRouter{ResponseAPIFilter: NewResponseAPIFilter(store)}
+	get, err := router.getStoredResponse(ctx, record.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 200, get.GetImmediateResponse().GetStatus().GetCode())
+	require.JSONEq(t, `{"id":"resp_legacy","object":"response","model":"m","created_at":1,"status":"completed",
+		"output":[],"instructions":"Be brief.","metadata":{"session":"legacy"},"tools":[],"tool_choice":"auto",
+		"parallel_tool_calls":true,"temperature":null,"top_p":null,"error":null,"incomplete_details":null}`,
+		string(get.GetImmediateResponse().GetBody()))
+}
+
 func assertStoredResponseMatchesClientOutput(t *testing.T, filter *ResponseAPIFilter, id string, clientBody []byte, stream bool) {
 	t.Helper()
 	if stream {

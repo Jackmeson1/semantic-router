@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/llmprotocol"
+	"github.com/vllm-project/semantic-router/src/semantic-router/pkg/responseapi"
 )
 
 // responsesRequestEchoWire holds the request members a Responses object
@@ -67,4 +68,38 @@ func newResponsesResponseWire(id, model, status string, createdAt int64, render 
 		_ = json.Unmarshal(render.RequestEcho, &wire)
 	}
 	return wire
+}
+
+// EncodeStoredResponse renders the public Responses resource for a stored object.
+func EncodeStoredResponse(stored *responseapi.StoredResponse) ([]byte, error) {
+	wire := newResponsesResponseWire(stored.ID, stored.Model, stored.Status, stored.CreatedAt, llmprotocol.ResponseRenderContext{
+		PreviousResponseID: stored.PreviousResponseID,
+		RequestEcho:        stored.RequestEcho,
+	})
+	wire.ConversationID = stored.ConversationID
+	if stored.Instructions != "" && !jsonFieldPresent(wire.Instructions) {
+		wire.Instructions, _ = json.Marshal(stored.Instructions)
+	}
+	if len(stored.Metadata) > 0 && len(wire.Metadata) == 0 {
+		wire.Metadata = stored.Metadata
+	}
+	output := stored.Output
+	if output == nil {
+		output = []responseapi.OutputItem{}
+	}
+	// Use the stored types for these members to preserve their existing JSON.
+	return marshalWire(struct {
+		responsesResponseWire
+		CreatedAt         int64                          `json:"created_at"`
+		Status            string                         `json:"status"`
+		Output            []responseapi.OutputItem       `json:"output"`
+		OutputText        string                         `json:"output_text,omitempty"`
+		Usage             *responseapi.Usage             `json:"usage,omitempty"`
+		Error             *responseapi.ResponseError     `json:"error"`
+		IncompleteDetails *responseapi.IncompleteDetails `json:"incomplete_details"`
+	}{
+		responsesResponseWire: wire, CreatedAt: stored.CreatedAt, Status: stored.Status,
+		Output: output, OutputText: stored.OutputText, Usage: stored.Usage,
+		Error: stored.Error, IncompleteDetails: stored.IncompleteDetails,
+	})
 }

@@ -863,7 +863,9 @@ not a requirement:
   `top_p`, `text`, `reasoning`, `metadata`, `truncation`, `user` and
   `prompt_cache_key` as the client sent them, whatever routing changed for the
   backend. A member the request leaves out or sets to `null` keeps its
-  default. `created_at` is the backend's creation time, or the Router's when
+  default. `GET /v1/responses/{id}` applies the same defaults and repeats
+  retained request settings, including `instructions` and `metadata` from older
+  records. `created_at` is the backend's creation time, or the Router's when
   the backend reports none, as Messages backends don't. When the output limit
   ends the answer, its message item is `incomplete`, in
   `response.output_item.done` and in the terminal response.

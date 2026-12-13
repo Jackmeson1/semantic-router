@@ -79,6 +79,9 @@ type StoredResponse struct {
 	// Metadata from the request
 	Metadata map[string]string `json:"metadata,omitempty"`
 
+	// RequestEcho holds the public request members selected by the ingress codec.
+	RequestEcho json.RawMessage `json:"request_echo,omitempty"`
+
 	// TTL is the expiration time
 	TTL time.Time `json:"ttl,omitempty"`
 
